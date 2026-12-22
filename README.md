@@ -11,7 +11,7 @@ It connects to Flow Relay API v1 using an API key and supports:
 ## Package
 
 - Name: @flowrelay/mcp-server
-- Version: 1.10.3
+- Version: 1.10.4
 
 ## Supported Sources (52 Integrations)
 

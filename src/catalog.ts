@@ -266,6 +266,36 @@ export function jobStartedText(jobId: string): string {
   return `Started. The artifact is not ready yet: read flowrelay://jobs/${jobId} for its state, and again in a few seconds until it shows the finished document.`;
 }
 
+export const PROJECT_REQUIRED =
+  'A project is required. Use set_active_project or pass project_id. Run list_projects to see available projects.';
+
+export const ACTIVE_PROJECT_LOST =
+  'The active project is no longer accessible, so it was cleared. Run list_projects, then use set_active_project or pass project_id.';
+
+export function projectNotFoundText(projectId: string): string {
+  return `Project ${projectId} was not found or is not accessible. Run list_projects to see available projects.`;
+}
+
+interface JobState {
+  status: string;
+  error: string | null;
+}
+
+export function jobFailureReason(job: JobState): string {
+  if (job.status === 'cancelled') return 'The generation was cancelled. Nothing was saved or charged.';
+  return job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+}
+
+export function jobStateText(job: JobState, result: { markdown?: string; title?: string; summary?: string } | null): string {
+  if (job.status === 'pending' || job.status === 'processing') {
+    return `The job is ${job.status}. Read this resource again in a few seconds.`;
+  }
+  if (job.status === 'completed' && result) {
+    return result.markdown ?? `# ${result.title ?? 'Result'}\n\n${result.summary ?? ''}\n`;
+  }
+  return job.status === 'cancelled' ? jobFailureReason(job) : `The job failed: ${jobFailureReason(job)}`;
+}
+
 export interface ToolCatalogEntry {
   readonly name: string;
   readonly summary: string;

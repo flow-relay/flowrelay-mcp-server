@@ -129,6 +129,7 @@ function readBody(req: IncomingMessage) {
   });
 }
 
+let busyPolls = 0;
 let http: Server;
 let baseUrl: string;
 let client: Client;
@@ -166,6 +167,11 @@ before(async () => {
     }
     if (path === `/api/v1/projects/${PROJECTS.projects[1].id}/insights/plan_review` && req.method === 'POST') return reply(202, { jobId: 'job-2', status: 'pending' });
     if (path === '/api/v1/jobs/job-2') return reply(200, { job: { id: 'job-2', status: 'completed', result_kind: 'insight', error: null }, result: PLAN_REVIEW });
+    if (path === '/api/v1/jobs/job-cancelled') return reply(200, { job: { id: 'job-cancelled', status: 'cancelled', result_kind: null, error: null }, result: null });
+    if (path === '/api/v1/jobs/job-busy') {
+      busyPolls += 1;
+      return busyPolls === 1 ? reply(429, { error: 'Too many requests' }) : reply(200, { job: { id: 'job-busy', status: 'completed', result_kind: 'handoff', error: null }, result: HANDOFF });
+    }
     if (path === '/api/v1/jobs/job-1') return reply(200, { job: { id: 'job-1', status: 'completed', result_kind: 'handoff', error: null }, result: HANDOFF });
     if (path === '/api/v1/discord/channels') return reply(403, { error: 'Discord is not connected' });
     const billing = `/api/v1/projects/${PROJECTS.projects[1].id}/work-items`;
@@ -522,8 +528,8 @@ describe('tool calls', () => {
 
   test('list_approvals says what each request asks and who decided', async () => {
     const text = textOf(await client.callTool({ name: 'list_approvals', arguments: { project_id: PROJECTS.projects[1].id } }));
-    assert.ok(text.includes('- Move the launch by one week [plan change, waiting for a decision, asked by Ada Lovelace]: Change duration of BI-7 "Launch"'), text);
-    assert.ok(text.includes('- Save baseline 1 [baseline, rejected, asked by Bob, Cy said: Wait for the review]: Save baseline 1 as "Q3"'), text);
+    assert.ok(text.includes('- Move the launch by one week [plan change, waiting for a decision, asked by Ada Lovelace]: Change duration of BI-7 "Launch" (id ap1)'), text);
+    assert.ok(text.includes('- Save baseline 1 [baseline, rejected, asked by Bob, Cy said: Wait for the review]: Save baseline 1 as "Q3" (id ap2)'), text);
   });
 
   test('list_approvals asks only for the pending ones when told to', async () => {
@@ -542,7 +548,9 @@ describe('tool calls', () => {
 
   test('request_change refuses to send an empty request', async () => {
     captured.length = 0;
-    const text = textOf(await client.callTool({ name: 'request_change', arguments: { project_id: PROJECTS.projects[1].id, ref: 'BI-7', title: 'Nothing' } }));
+    const result = await client.callTool({ name: 'request_change', arguments: { project_id: PROJECTS.projects[1].id, ref: 'BI-7', title: 'Nothing' } });
+    const text = textOf(result);
+    assert.equal(result.isError, true);
     assert.equal(text, 'Give at least one change to ask for.');
     assert.ok(!captured.some((r) => r.method === 'POST'));
   });
@@ -603,6 +611,55 @@ describe('tool calls', () => {
     const result = await client.callTool({ name: 'list_events', arguments: { source: 'not_a_source' } });
     assert.equal(result.isError, true);
     assert.equal(captured.length, 0);
+  });
+});
+
+describe('project scope', () => {
+  const unknown = '00000000-0000-4000-8000-000000000000';
+
+  test('a project the key cannot open is an error, never a silent account-wide answer', async () => {
+    for (const name of ['list_handoffs', 'list_events', 'list_integrations', 'list_work_items']) {
+      captured.length = 0;
+      const result = await client.callTool({ name, arguments: { project_id: unknown } });
+      assert.equal(result.isError, true, name);
+      assert.match(textOf(result), /was not found or is not accessible/, name);
+      assert.deepEqual([...new Set(captured.map((r) => r.url))], ['/api/v1/projects'], name);
+    }
+  });
+
+  test('an inaccessible explicit project leaves the active one in place', async () => {
+    await client.callTool({ name: 'set_active_project', arguments: { project_id: PROJECTS.projects[1].id } });
+    await client.callTool({ name: 'list_events', arguments: { project_id: unknown } });
+    const text = textOf(await client.callTool({ name: 'get_workspace_context', arguments: {} }));
+    assert.match(text, /Org project: Billing/);
+    await client.callTool({ name: 'set_active_project', arguments: { clear: true } });
+  });
+});
+
+describe('job polling', () => {
+  const api = () => new FlowRelayAPI(API_KEY, baseUrl);
+
+  test('a cancelled job ends the wait and its resource says so', async () => {
+    const { job } = await api().waitForJob('job-cancelled');
+    assert.equal(job.status, 'cancelled');
+    const page = await client.readResource({ uri: 'flowrelay://jobs/job-cancelled' });
+    assert.match(String((page.contents[0] as { text?: string }).text), /cancelled/i);
+  });
+
+  test('a rate-limited poll is retried instead of losing the generation', async () => {
+    busyPolls = 0;
+    const { job } = await api().waitForJob('job-busy', { intervalMs: 5 });
+    assert.equal(job.status, 'completed');
+    assert.equal(busyPolls, 2);
+  });
+
+  test('a missing job fails at once', async () => {
+    await assert.rejects(api().waitForJob('job-missing', { intervalMs: 5 }), /404/);
+  });
+
+  test('a base URL with spaces or trailing slashes still reaches the API', async () => {
+    const context = await new FlowRelayAPI(API_KEY, ` ${baseUrl}// `).listProjects();
+    assert.equal(context.projects.length, 2);
   });
 });
 

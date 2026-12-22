@@ -4,7 +4,7 @@
   "title": "Flow Relay",
   "description": "Project context, handoffs, Ask with sources, plans and forecasts from your team's tools.",
   "websiteUrl": "https://www.flowrelay.it",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "icons": [
     { "src": "https://www.flowrelay.it/flow-relay.svg", "mimeType": "image/svg+xml", "sizes": ["any"], "theme": "light" },
     { "src": "https://www.flowrelay.it/flow-relay-dark-theme.svg", "mimeType": "image/svg+xml", "sizes": ["any"], "theme": "dark" },
@@ -15,7 +15,7 @@
     {
       "registryType": "npm",
       "identifier": "@flowrelay/mcp-server",
-      "version": "1.10.3",
+      "version": "1.10.4",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         { "name": "FLOWRELAY_API_KEY", "description": "A Flow Relay API key (Settings, API keys).", "isRequired": true, "isSecret": true },

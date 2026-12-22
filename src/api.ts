@@ -39,7 +39,7 @@ export interface TenantContext {
   projects: TenantProject[];
 }
 
-export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
 
 export interface AiJob {
   id: string;
@@ -421,23 +421,35 @@ function apiErrorMessage(status: number, said: string | undefined, keyHint: stri
   return base;
 }
 
+export class FlowRelayApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'FlowRelayApiError';
+  }
+}
+
+const MAX_POLL_INTERVAL_MS = 10_000;
+
+function canRetryPoll(err: unknown): boolean {
+  return err instanceof FlowRelayApiError && (err.status === 0 || err.status === 429 || err.status >= 500);
+}
+
 export class FlowRelayAPI {
   private baseUrl: string;
   private apiKey: string;
 
   constructor(apiKey: string, baseUrl?: string) {
     this.apiKey = apiKey;
-    this.baseUrl = baseUrl ?? DEFAULT_BASE_URL;
+    this.baseUrl = (baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
   }
 
-  private async requestRaw<T>(path: string, options?: RequestInit): Promise<{ status: number; body: T }> {
+  private async requestRaw<T>(path: string, options?: RequestInit, timeoutMs = 30_000): Promise<{ status: number; body: T }> {
     const url = `${this.baseUrl}/api/v1${path}`;
-    const signal = options?.signal ?? AbortSignal.timeout(30_000);
     let res: Response;
     try {
       res = await fetch(url, {
         ...options,
-        signal,
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
@@ -446,20 +458,20 @@ export class FlowRelayAPI {
       });
     } catch (err) {
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new Error(`Flow Relay did not answer within 30 seconds (${this.baseUrl}). Retry; if it keeps happening, check the service status or write to support@flowrelay.it.`);
+        throw new FlowRelayApiError(`Flow Relay did not answer within ${Math.round(timeoutMs / 1000)} seconds (${this.baseUrl}). Retry; if it keeps happening, check the service status or write to support@flowrelay.it.`, 0);
       }
-      throw new Error(`Could not reach Flow Relay at ${this.baseUrl}. Check the network connection and FLOWRELAY_BASE_URL.`);
+      throw new FlowRelayApiError(`Could not reach Flow Relay at ${this.baseUrl}. Check the network connection and FLOWRELAY_BASE_URL.`, 0);
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(apiErrorMessage(res.status, (body as { error?: string }).error, 'Check FLOWRELAY_API_KEY: it must be an active key from Settings > API keys on flowrelay.it.'));
+      throw new FlowRelayApiError(apiErrorMessage(res.status, (body as { error?: string }).error, 'Check FLOWRELAY_API_KEY: it must be an active key from Settings > API keys on flowrelay.it.'), res.status);
     }
     if (res.status === 204) return { status: 204, body: {} as T };
     return { status: res.status, body: (await res.json()) as T };
   }
 
-  private async request<T>(path: string, options?: RequestInit): Promise<T> {
-    const { body } = await this.requestRaw<T>(path, options);
+  private async request<T>(path: string, options?: RequestInit, timeoutMs?: number): Promise<T> {
+    const { body } = await this.requestRaw<T>(path, options, timeoutMs);
     return body;
   }
 
@@ -514,19 +526,23 @@ export class FlowRelayAPI {
     jobId: string,
     opts: { intervalMs?: number; timeoutMs?: number } = {},
   ): Promise<{ job: AiJob; result: HandoffResult | InsightResult | null }> {
-    const intervalMs = opts.intervalMs ?? 2500;
-    const timeoutMs = opts.timeoutMs ?? 180_000; // 3 min hard cap
+    const timeoutMs = opts.timeoutMs ?? 180_000;
     const deadline = Date.now() + timeoutMs;
+    let delay = opts.intervalMs ?? 2500;
 
     while (true) {
-      const res = await this.getJob(jobId);
-      if (res.job.status === 'completed' || res.job.status === 'failed') {
-        return res;
+      const res = await this.getJob(jobId).catch((err: unknown) => {
+        if (canRetryPoll(err)) return null;
+        throw err;
+      });
+      if (res && res.job.status !== 'pending' && res.job.status !== 'processing') return res;
+      if (Date.now() + delay > deadline) {
+        throw new Error(
+          `The generation is still running after ${Math.round(timeoutMs / 1000)}s and continues on Flow Relay. Read flowrelay://jobs/${jobId} in a minute instead of starting it again.`,
+        );
       }
-      if (Date.now() > deadline) {
-        throw new Error(`AI Job timed out after ${Math.round(timeoutMs / 1000)}s (job ${jobId} still ${res.job.status}).`);
-      }
-      await new Promise((r) => setTimeout(r, intervalMs));
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay * 1.5, MAX_POLL_INTERVAL_MS);
     }
   }
 
@@ -550,8 +566,7 @@ export class FlowRelayAPI {
     const { body } = await this.requestRaw<AskResult>(`/projects/${projectId}/ask`, {
       method: 'POST',
       body: JSON.stringify({ question, tier: options.tier ?? 'auto', thread_id: options.threadId }),
-      signal: AbortSignal.timeout(300_000),
-    });
+    }, 300_000);
     return body;
   }
 
@@ -729,7 +744,7 @@ export class FlowRelayAPI {
     return this.request<WhatIfResult>(`/projects/${projectId}/whatif`, {
       method: 'POST',
       body: JSON.stringify({ question }),
-    });
+    }, 70_000);
   }
 
   async listAutomations(projectId: string) {

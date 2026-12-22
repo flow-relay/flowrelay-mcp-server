@@ -7,7 +7,7 @@
 
 import { McpServer, ResourceTemplate, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { OUTPUT_SCHEMAS, appMetaFor, fenceUntrusted, jobStartedText, recordApi, registerAppViews, structured } from './catalog.js';
+import { ACTIVE_PROJECT_LOST, OUTPUT_SCHEMAS, PROJECT_REQUIRED, appMetaFor, fenceUntrusted, jobFailureReason, jobStartedText, jobStateText, projectNotFoundText, recordApi, registerAppViews, structured } from './catalog.js';
 import { APP_HTML } from './apps.generated.js';
 import { FlowRelayAPI, TenantProject, HandoffResult, InsightResult, SourceFilter, WorkItemSummary, WorkItemDetail, MyWorkEntry, WorkSuggestion, EarnedValueResult, RaidEntry, PortfolioResult, ForecastResult, WhatIfResult, AskResult, AutomationSummary, TemplateSummary, ApprovalSummary } from './api.js';
 import { createRequire } from 'node:module';
@@ -264,7 +264,7 @@ function approvalLine(a: ApprovalSummary): string {
   const state = a.status === 'pending' ? 'waiting for a decision' : a.status === 'failed' ? 'approved but not applied' : a.status;
   const by = a.requestedBy ? `, asked by ${a.requestedBy}` : '';
   const said = a.decidedBy ? `, ${a.decidedBy}${a.decisionNote ? ` said: ${a.decisionNote}` : ''}` : '';
-  return `- ${a.title} [${a.kind === 'scope' ? 'plan change' : 'baseline'}, ${state}${by}${said}]: ${a.summary.join('; ')}`;
+  return `- ${a.title} [${a.kind === 'scope' ? 'plan change' : 'baseline'}, ${state}${by}${said}]: ${a.summary.join('; ')} (id ${a.id})`;
 }
 function raidLine(e: RaidEntry): string {
   const score = e.score === null ? '' : `, score ${e.score} (probability ${e.probability} x impact ${e.impact})`;
@@ -326,35 +326,19 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
   async function resolveProject(projectId?: string) {
     const explicitProjectId = normalizeProjectId(projectId);
     const resolvedProjectId = explicitProjectId ?? activeProjectId;
-    if (!resolvedProjectId) {
-      return { projectId: null, project: null };
-    }
+    if (!resolvedProjectId) return { projectId: null, project: null };
 
     const context = await getTenantContext();
-    const project = context.projects.find((candidate) => candidate.id === resolvedProjectId) ?? null;
-    if (!project) {
-      activeProjectId = null;
-      return { projectId: null, project: null };
-    }
+    const project = context.projects.find((candidate) => candidate.id === resolvedProjectId);
+    if (!project) throw new Error(explicitProjectId ? projectNotFoundText(explicitProjectId) : ACTIVE_PROJECT_LOST);
 
     return { projectId: resolvedProjectId, project };
   }
 
   async function requireProject(projectId?: string) {
-    const explicitProjectId = normalizeProjectId(projectId);
-    const resolvedProjectId = explicitProjectId ?? activeProjectId;
-    if (!resolvedProjectId) {
-      throw new Error('A project is required. Use set_active_project or pass project_id. Run list_projects to see available projects.');
-    }
-
-    const context = await getTenantContext();
-    const project = context.projects.find((candidate) => candidate.id === resolvedProjectId) ?? null;
-    if (!project) {
-      activeProjectId = null;
-      throw new Error('A project is required. The selected project was not found or is inaccessible. Use set_active_project or pass project_id. Run list_projects to see available projects.');
-    }
-
-    return { projectId: resolvedProjectId, project };
+    const resolved = await resolveProject(projectId);
+    if (!resolved.project) throw new Error(PROJECT_REQUIRED);
+    return resolved;
   }
 
   // ── Tool: workspace context ─────────────────────────────────────────
@@ -462,13 +446,14 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         }
 
         const context = await getTenantContext();
-        const selected = context.projects.find((project) => project.id === project_id);
+        const selected = context.projects.find((project) => project.id === normalizeProjectId(project_id));
         if (!selected) {
           return {
             content: [{
               type: 'text',
               text: `Project not found or inaccessible: ${project_id}. Run list_projects first.`,
             }],
+            isError: true,
           };
         }
 
@@ -503,19 +488,11 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     },
     structured('list_handoffs', async ({ status, limit, project_id }: { status: 'active' | 'archived' | 'all'; limit: number; project_id?: string }) => {
       try {
-        const explicitProjectId = normalizeProjectId(project_id);
-        const resolvedProjectId = explicitProjectId ?? activeProjectId;
-        let resolvedProject: TenantProject | null = null;
-        if (resolvedProjectId) {
-          const context = await getTenantContext();
-          resolvedProject = context.projects.find((p) => p.id === resolvedProjectId) ?? null;
-          if (!resolvedProject) activeProjectId = null;
-        }
-
-        const { handoffs } = await api.listHandoffs(status, limit, resolvedProject?.id ?? null);
+        const resolved = await resolveProject(project_id);
+        const { handoffs } = await api.listHandoffs(status, limit, resolved.projectId);
 
         if (handoffs.length === 0) {
-          const scopeLabel = resolvedProject ? formatProjectScope(resolvedProject) : 'all projects';
+          const scopeLabel = resolved.project ? formatProjectScope(resolved.project) : 'all projects';
           return { content: [{ type: 'text', text: `No ${status} handoffs found in scope: ${scopeLabel}.` }] };
         }
 
@@ -523,7 +500,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
           let out = `## ${h.title}\n`;
           out += `**Status:** ${h.status} · **Sources:** ${h.sources.join(', ') || 'all'}\n`;
           out += `**Project:** ${h.project_name ?? 'Unknown'}\n`;
-          out += `**Created:** ${new Date(h.created_at).toLocaleString()}\n\n`;
+          out += `**Created:** ${new Date(h.created_at).toLocaleString()} · **Id:** ${h.id}\n\n`;
           out += `${h.summary}\n`;
           if (h.key_changes?.length) out += `\n**Key changes:**\n${h.key_changes.map((c: string) => `- ${c}`).join('\n')}\n`;
           if (h.decisions.length) out += `\n**Decisions:**\n${h.decisions.map((d: string) => `- ${d}`).join('\n')}\n`;
@@ -563,7 +540,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         if (wait === false) return { content: [{ type: 'text', text: jobStartedText(jobId) }] };
         const { job, result } = await api.waitForJob(jobId);
         if (job.status === 'failed' || !result) {
-          const reason = job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+          const reason = jobFailureReason(job);
           return { content: [{ type: 'text', text: `Could not generate handoff: ${reason}` }], isError: true };
         }
         const handoff = result as HandoffResult;
@@ -802,7 +779,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         if (wait === false) return { content: [{ type: 'text', text: jobStartedText(res.jobId) }] };
         const { job, result } = await api.waitForJob(res.jobId);
         if (job.status === 'failed' || !result) {
-          const reason = job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+          const reason = jobFailureReason(job);
           return { content: [{ type: 'text', text: `Could not generate correlation insight: ${reason}` }], isError: true };
         }
 
@@ -847,7 +824,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         if (wait === false) return { content: [{ type: 'text', text: jobStartedText(res.jobId) }] };
         const { job, result } = await api.waitForJob(res.jobId);
         if (job.status === 'failed' || !result) {
-          const reason = job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+          const reason = jobFailureReason(job);
           return { content: [{ type: 'text', text: `Could not generate onboarding brief: ${reason}` }], isError: true };
         }
 
@@ -890,7 +867,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         if (wait === false) return { content: [{ type: 'text', text: jobStartedText(res.jobId) }] };
         const { job, result } = await api.waitForJob(res.jobId);
         if (job.status === 'failed' || !result) {
-          const reason = job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+          const reason = jobFailureReason(job);
           return { content: [{ type: 'text', text: `Could not generate architecture insight: ${reason}` }], isError: true };
         }
 
@@ -925,7 +902,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         if (wait === false) return { content: [{ type: 'text', text: jobStartedText(res.jobId) }] };
         const { job, result } = await api.waitForJob(res.jobId);
         if (job.status === 'failed' || !result) {
-          const reason = job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+          const reason = jobFailureReason(job);
           return { content: [{ type: 'text', text: `Could not generate release notes: ${reason}` }], isError: true };
         }
         const insight = result as InsightResult;
@@ -984,7 +961,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         }
 
         const text = insights.map((insight) => {
-          return `## ${insight.title} (${insight.kind})\n**Status:** ${insight.status} · **Created:** ${new Date(insight.created_at).toLocaleString()}\n\n${insight.summary}`;
+          return `## ${insight.title} (${insight.kind})\n**Status:** ${insight.status} · **Created:** ${new Date(insight.created_at).toLocaleString()} · **Id:** ${insight.id}\n\n${insight.summary}`;
         }).join('\n---\n\n');
 
         return { content: [{ type: 'text', text }] };
@@ -1299,7 +1276,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         if (wait === false) return { content: [{ type: 'text', text: jobStartedText(res.jobId) }] };
         const { job, result } = await api.waitForJob(res.jobId);
         if (job.status === 'failed' || !result) {
-          const reason = job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.';
+          const reason = jobFailureReason(job);
           return { content: [{ type: 'text', text: `Could not generate the plan review: ${reason}` }], isError: true };
         }
         const insight = result as InsightResult;
@@ -1549,7 +1526,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         const changes = Object.fromEntries(
           Object.entries({ status, percentComplete: percent_complete, priority, blocked, duration, deadline }).filter(([, v]) => v !== undefined),
         );
-        if (Object.keys(changes).length === 0) return { content: [{ type: 'text', text: 'Give at least one change to ask for.' }] };
+        if (Object.keys(changes).length === 0) return { content: [{ type: 'text', text: 'Give at least one change to ask for.' }], isError: true };
         await api.requestChange(resolved.projectId, { item: ref, title, note, changes });
         return { content: [{ type: 'text', text: `Change request sent to the approvers of ${resolved.project.name}: "${title}". Nothing changes in the plan until someone else approves it.` }] };
       } catch (err) {
@@ -1744,13 +1721,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     },
     async (uri, { job_id }) => {
       const { job, result } = await api.getJob(String(job_id));
-      const text =
-        job.status === 'completed' && result
-          ? (result as { markdown?: string; title?: string; summary?: string }).markdown ?? `# ${(result as { title?: string }).title ?? 'Result'}\n\n${(result as { summary?: string }).summary ?? ''}\n`
-          : job.status === 'failed'
-            ? `The job failed: ${job.error ?? 'The generation did not produce a result. Check the project setup on flowrelay.it and try again.'}`
-            : `The job is ${job.status}. Read this resource again in a few seconds.`;
-      return { contents: [{ uri: uri.href, mimeType: 'text/markdown', text }] };
+      return { contents: [{ uri: uri.href, mimeType: 'text/markdown', text: jobStateText(job, result) }] };
     },
   );
 

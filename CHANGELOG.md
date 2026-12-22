@@ -2,6 +2,17 @@
 
 All notable changes to `@flowrelay/mcp-server`. Version numbers move in lockstep with the VS Code extension for any change to the tool vocabulary or to a source's capabilities; releases that only touch one surface (an extension-only UI fix, a server-only dependency bump) advance that surface alone.
 
+## 1.10.4 – 2026-12-22
+
+### Fixed
+- A `project_id` the key cannot open is now an error on every tool. `list_handoffs`, `list_events` and `list_integrations` used to answer for the whole account instead, and one wrong id also cleared the active project. An active project that is no longer accessible is reported once instead of widening the next answer.
+- Generation tools stop as soon as a job is cancelled and say so. They survive a rate limit, a server error or a dropped connection while they wait, poll less often on long generations and, when the wait runs out, point to `flowrelay://jobs/{job_id}` instead of inviting a second generation.
+- `list_approvals` prints the id `decide_approval` needs, and `list_handoffs` and `list_insights` print the id `discord_send_message` accepts.
+- `plan_whatif` waits up to 70 seconds, the time the server allows, instead of 30.
+- `set_active_project` with an unknown id and `request_change` without a change return `isError: true`.
+- `FLOWRELAY_BASE_URL` accepts surrounding spaces and trailing slashes, and an empty value falls back to the default.
+- Hosted server sign-in: a request that names only unknown scopes is refused instead of being offered all of them, enterprise-managed grants renew through the identity provider and no longer carry a refresh token, and the token endpoint no longer throttles hosted clients that share an address.
+
 ## 1.10.3 – 2026-11-30
 
 ### Changed
