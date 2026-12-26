@@ -2,6 +2,18 @@
 
 All notable changes to `@flowrelay/mcp-server`. Version numbers move in lockstep with the VS Code extension for any change to the tool vocabulary or to a source's capabilities; releases that only touch one surface (an extension-only UI fix, a server-only dependency bump) advance that surface alone.
 
+## 1.11.0 – 2026-12-26
+
+### Changed
+- An API key now belongs to one project, chosen when the key is created at https://www.flowrelay.it/settings#api-keys. It can be limited to reading or to reading and writing without AI and it can expire. **Keys created before this change no longer work**: every tool answers with the reason and the link to create a new one. OAuth connections to the hosted server still reach every project of the account.
+- The project is selected by itself. When the connection reaches exactly one project, every tool with an optional `project_id` uses it, so `set_active_project` and `FLOWRELAY_PROJECT_ID` are no longer needed with an API key. With several projects nothing changes.
+- `list_untracked_resources` and `get_portfolio` read account-level data, so they need an OAuth connection to the hosted server. Their descriptions say so.
+- Server instructions, tool descriptions and the three prompts explain the two kinds of connection instead of asking for `set_active_project` every time.
+
+### Fixed
+- A refused key, a missing permission, a project outside the key and a rate limit are reported with the sentence Flow Relay sent, unchanged. It already says what to do and where.
+- `set_active_project` with a project the key cannot reach explains that the key is scoped to one project.
+
 ## 1.10.4 – 2026-12-22
 
 ### Fixed

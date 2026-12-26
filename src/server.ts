@@ -9,7 +9,7 @@ import { McpServer, ResourceTemplate, SUPPORTED_PROTOCOL_VERSIONS } from '@model
 import { z } from 'zod';
 import { ACTIVE_PROJECT_LOST, OUTPUT_SCHEMAS, PROJECT_REQUIRED, appMetaFor, fenceUntrusted, jobFailureReason, jobStartedText, jobStateText, projectNotFoundText, recordApi, registerAppViews, structured } from './catalog.js';
 import { APP_HTML } from './apps.generated.js';
-import { FlowRelayAPI, TenantProject, HandoffResult, InsightResult, SourceFilter, WorkItemSummary, WorkItemDetail, MyWorkEntry, WorkSuggestion, EarnedValueResult, RaidEntry, PortfolioResult, ForecastResult, WhatIfResult, AskResult, AutomationSummary, TemplateSummary, ApprovalSummary } from './api.js';
+import { FlowRelayAPI, FlowRelayApiError, TenantProject, HandoffResult, InsightResult, SourceFilter, WorkItemSummary, WorkItemDetail, MyWorkEntry, WorkSuggestion, EarnedValueResult, RaidEntry, PortfolioResult, ForecastResult, WhatIfResult, AskResult, AutomationSummary, TemplateSummary, ApprovalSummary } from './api.js';
 import { createRequire } from 'node:module';
 
 export const MODERN_PROTOCOL_VERSION = '2026-07-28';
@@ -277,6 +277,7 @@ function raidLine(e: RaidEntry): string {
 export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: string | null): McpServer {
   const api = recordApi(rawApi);
   let activeProjectId = initialProjectId;
+  let severalProjects = false;
 
   const server = new McpServer(
     {
@@ -297,8 +298,8 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         '- An INSIGHT, in three flavors: CORRELATION (links related events across different sources), ONBOARDING BRIEF (a getting-started guide for someone new to the project) and ARCHITECTURE (trade-offs, risks and patterns inferred from the code).',
         '',
         'Typical flow:',
-        '1. Call list_projects to see accessible projects and their ids. Every id you ever pass (project, handoff, insight, Discord channel) comes from a list_* tool – never invent one.',
-        '2. Optionally set_active_project so later tools can omit project_id.',
+        '1. Know the project. An API key belongs to one project and that project is used automatically whenever project_id is optional. An OAuth connection can reach every project of the user: call list_projects to see them.',
+        '2. When several projects are accessible, call set_active_project once so later tools can omit project_id, or pass project_id each time. A tool that requires project_id takes it from list_projects. Every id you ever pass (project, handoff, insight, Discord channel) comes from a list_* tool – never invent one.',
         '3. Before generating with filters, call list_filter_options to get the real selectable values for that project.',
         '4. Call a generate_* tool. These run the AI synchronously here: the tool waits for completion (tens of seconds) and returns the finished artifact as Markdown – you do not poll.',
         '',
@@ -308,7 +309,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
         '',
         'Prompts: handoff_for_branch, onboard_me and weekly_status start the usual flows. The resource flowrelay://projects/{project_id}/handoffs/latest holds the latest handoff of a project as Markdown.',
         '',
-        'Scope and access follow the API key\'s tenant role; a tool only ever sees projects the key can access.',
+        'Access: an API key reaches only the project it was created for and may be limited to reading or to reading and writing without AI. list_untracked_resources and get_portfolio read account-level data and need an OAuth connection. An OAuth connection follows the role of the user in each project and the permissions granted at sign-in. When a tool says that a key is refused or lacks a permission, repeat its message to the user as it is: it says what to do next.',
       ].join('\n'),
     },
   );
@@ -316,21 +317,26 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
   async function getTenantContext() {
     const context = await api.listProjects();
 
-    if (activeProjectId && !context.projects.some((project) => project.id === activeProjectId)) {
-      activeProjectId = null;
-    }
+    severalProjects = context.projects.length > 1;
 
-    return context;
+    const activeProjectLost = activeProjectId !== null && !context.projects.some((project) => project.id === activeProjectId);
+    if (activeProjectLost) activeProjectId = null;
+    const onlyProjectId = context.projects.length === 1 ? context.projects[0].id : null;
+
+    return { context, activeProjectId: activeProjectId ?? onlyProjectId, activeProjectLost };
   }
 
   async function resolveProject(projectId?: string) {
     const explicitProjectId = normalizeProjectId(projectId);
-    const resolvedProjectId = explicitProjectId ?? activeProjectId;
+    if (!explicitProjectId && !activeProjectId && severalProjects) return { projectId: null, project: null };
+
+    const tenant = await getTenantContext();
+    if (!explicitProjectId && tenant.activeProjectLost) throw new Error(ACTIVE_PROJECT_LOST);
+    const resolvedProjectId = explicitProjectId ?? tenant.activeProjectId;
     if (!resolvedProjectId) return { projectId: null, project: null };
 
-    const context = await getTenantContext();
-    const project = context.projects.find((candidate) => candidate.id === resolvedProjectId);
-    if (!project) throw new Error(explicitProjectId ? projectNotFoundText(explicitProjectId) : ACTIVE_PROJECT_LOST);
+    const project = tenant.context.projects.find((candidate) => candidate.id === resolvedProjectId);
+    if (!project) throw new Error(projectNotFoundText(resolvedProjectId));
 
     return { projectId: resolvedProjectId, project };
   }
@@ -347,13 +353,13 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'get_workspace_context',
     {
       title: 'Workspace context',
-      description: 'Show the current Flow Relay context: the workspaces the API key reaches (personal projects and each organization by name), how many projects it can open, the active project and the caller\'s role in it. Use it to check which workspaces and which project are in scope.',
+      description: 'Show the current Flow Relay context: the workspaces this connection reaches (personal projects and each organization by name), how many projects it can open, the active project and the caller\'s role in it. Use it to check which workspaces and which project are in scope.',
       inputSchema: z.object({}),
       annotations: READ_ONLY,
     },
     async () => {
       try {
-        const context = await getTenantContext();
+        const { context, activeProjectId } = await getTenantContext();
         const activeProject = activeProjectId
           ? context.projects.find((project) => project.id === activeProjectId) ?? null
           : null;
@@ -384,7 +390,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'list_projects',
     {
       title: 'List projects',
-      description: 'List every project the API key can access (personal and organization), each with its id, scope, the prefix of its work item keys and the caller\'s role. The id returned here is the project_id that the generate_* and list tools take.',
+      description: 'List the projects this connection can access: the one project of an API key, or every personal and organization project of the user with an OAuth connection. Each comes with its id, scope, the prefix of its work item keys and the caller\'s role. The id returned here is the project_id that the generate_* and list tools take.',
       inputSchema: z.object({}),
       annotations: READ_ONLY,
       outputSchema: OUTPUT_SCHEMAS.list_projects,
@@ -392,7 +398,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     },
     structured('list_projects', async () => {
       try {
-        const context = await getTenantContext();
+        const { context, activeProjectId } = await getTenantContext();
 
         if (context.projects.length === 0) {
           return {
@@ -431,7 +437,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'set_active_project',
     {
       title: 'Set the active project',
-      description: 'Set the active project so later tools can omit project_id (a convenience for a multi-step session on one project). Set it once from a list_projects id, then call generate_handoff / list_events / etc. without repeating project_id. Not required if you always pass project_id explicitly.',
+      description: 'Choose the project that later tools use when project_id is omitted. It matters when an OAuth connection reaches several projects: set it once from a list_projects id, then call generate_handoff / list_events / etc. without repeating project_id. An API key belongs to one project and that project is used automatically. Not required if you always pass project_id explicitly.',
       inputSchema: z.object({
         project_id: z.string().optional().describe('Project id (from list_projects) to set as active. Omit, or set clear, to unset it.'),
         clear: z.boolean().default(false).describe('Clear the active project. Generation then requires an explicit project_id again.'),
@@ -442,12 +448,15 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
       try {
         if (clear || !normalizeProjectId(project_id)) {
           activeProjectId = null;
-          return { content: [{ type: 'text', text: 'Active project cleared. Handoff/insight generation requires selecting a project.' }] };
+          return { content: [{ type: 'text', text: 'Active project cleared. A connection that reaches one project keeps using it; with several, pass project_id or set another one.' }] };
         }
 
-        const context = await getTenantContext();
-        const selected = context.projects.find((project) => project.id === normalizeProjectId(project_id));
+        const { context } = await getTenantContext();
+        const requestedId = normalizeProjectId(project_id);
+        const selected = context.projects.find((project) => project.id === requestedId);
         if (!selected) {
+          const refusal: unknown = await api.listHandoffs('active', 1, requestedId).then(() => null, (err: unknown) => err);
+          if (refusal instanceof FlowRelayApiError && refusal.code) throw refusal;
           return {
             content: [{
               type: 'text',
@@ -522,7 +531,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'generate_handoff',
     {
       title: 'Generate a handoff',
-      description: 'Generate a project handoff: an AI summary of recent activity, key changes, decisions, open questions and next steps for a project. Runs synchronously – waits for completion (tens of seconds) and returns the finished Markdown. Requires an active project (set_active_project) or an explicit project_id from list_projects. Prefer list_handoffs to read an existing one before generating a new one. To scope it, pass sources and/or filters (call list_filter_options first for valid values); omit both to use the project\'s saved scope preferences.',
+      description: 'Generate a project handoff: an AI summary of recent activity, key changes, decisions, open questions and next steps for a project. Runs synchronously – waits for completion (tens of seconds) and returns the finished Markdown. Works on the project of the API key, on the active project (set_active_project) or on an explicit project_id from list_projects. Prefer list_handoffs to read an existing one before generating a new one. To scope it, pass sources and/or filters (call list_filter_options first for valid values); omit both to use the project\'s saved scope preferences.',
       inputSchema: z.object({
         sources: z.array(SourceEnum)
           .optional()
@@ -560,7 +569,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'list_integrations',
     {
       title: 'List integrations',
-      description: 'List connected integrations. With a project scope it returns the resources bound to that project plus their health (connection status, provider coverage); without one it returns the sources the API key owner has connected. Use it to check what data a generation can draw on.',
+      description: 'List connected integrations. With a project scope it returns the resources bound to that project plus their health (connection status, provider coverage); without one it returns the sources the user has connected. Use it to check what data a generation can draw on.',
       inputSchema: z.object({
         project_id: z.string().optional().describe('Project id (from list_projects) for project-scoped resources. Omit (or rely on the active project) for the owner\'s connected sources.'),
       }),
@@ -601,7 +610,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'list_untracked_resources',
     {
       title: 'List untracked resources',
-      description: 'List active resources (repos, channels, boards) that produced events recently but are not yet assigned to any project. Use it to spot data the user connected but has not organized into a project yet – mapping them (in the web dashboard) makes their events available to generations.',
+      description: 'List active resources (repos, channels, boards) that produced events recently but are not yet assigned to any project. Use it to spot data the user connected but has not organized into a project yet – mapping them (in the web dashboard) makes their events available to generations. Needs an OAuth connection: a project API key cannot read account-level data.',
       inputSchema: z.object({}),
       annotations: READ_ONLY,
     },
@@ -1344,7 +1353,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'get_portfolio',
     {
       title: 'Read the portfolio',
-      description: 'Read the portfolio of an organization: every project you can open with its progress, forecast finish, next milestone, open risks and health (on track, at risk or off track: computed every night from the plan and the build, deploy and incident signals, or set by hand by a project manager). Use it to see which projects need attention.',
+      description: 'Read the portfolio of an organization: every project you can open with its progress, forecast finish, next milestone, open risks and health (on track, at risk or off track: computed every night from the plan and the build, deploy and incident signals, or set by hand by a project manager). Use it to see which projects need attention. Needs an OAuth connection: a project API key cannot read account-level data.',
       inputSchema: z.object({
         organization_id: z.string().describe('Organization id: shown as organization_id on the projects of list_projects.'),
       }),
@@ -1539,7 +1548,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
     'resolve_suggestion',
     {
       title: 'Accept or dismiss a suggestion',
-      description: 'Accept or dismiss one pending suggestion from list_suggestions. Accepting applies it to the plan as the key owner: a status change, a new item, a dependency or an evidence link. Dismissing hides it. Accepting changes the plan, so confirm with the user first.',
+      description: 'Accept or dismiss one pending suggestion from list_suggestions. Accepting applies it to the plan as the user behind the connection: a status change, a new item, a dependency or an evidence link. Dismissing hides it. Accepting changes the plan, so confirm with the user first.',
       inputSchema: z.object({
         suggestion_id: z.string().min(1).describe('Suggestion id from list_suggestions.'),
         action: z.enum(['accept', 'dismiss']).describe('accept applies the suggestion to the plan, dismiss hides it.'),
@@ -1646,7 +1655,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
           role: 'user' as const,
           content: {
             type: 'text' as const,
-            text: `Write a handoff for the branch "${branch}" of the active Flow Relay project. Use set_active_project first if no project is active (list_projects shows the choices). Call list_filter_options and find every git source (github, gitlab, bitbucket, azure_devops) whose branches include "${branch}". Then call generate_handoff with filters that limit each of those sources to that branch. Present the finished handoff as Markdown and name the sources it covered. If no source carries the branch, say so and do not generate.`,
+            text: `Write a handoff for the branch "${branch}" of the active Flow Relay project. If several projects are accessible and none is active, choose one with list_projects and set_active_project first. Call list_filter_options and find every git source (github, gitlab, bitbucket, azure_devops) whose branches include "${branch}". Then call generate_handoff with filters that limit each of those sources to that branch. Present the finished handoff as Markdown and name the sources it covered. If no source carries the branch, say so and do not generate.`,
           },
         },
       ],
@@ -1669,7 +1678,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
           role: 'user' as const,
           content: {
             type: 'text' as const,
-            text: `Onboard me to the active Flow Relay project as a ${role}${focus ? ` focused on ${focus}` : ''}. Use set_active_project first if no project is active (list_projects shows the choices). Check list_insights for a recent onboarding brief first. If none fits, call generate_onboarding_brief with new_member_role "${role}"${focus ? ` and focus_area "${focus}"` : ''}. Present the brief as Markdown and end with the three things I should read first.`,
+            text: `Onboard me to the active Flow Relay project as a ${role}${focus ? ` focused on ${focus}` : ''}. If several projects are accessible and none is active, choose one with list_projects and set_active_project first. Check list_insights for a recent onboarding brief first. If none fits, call generate_onboarding_brief with new_member_role "${role}"${focus ? ` and focus_area "${focus}"` : ''}. Present the brief as Markdown and end with the three things I should read first.`,
           },
         },
       ],
@@ -1688,7 +1697,7 @@ export function createFlowRelayServer(rawApi: FlowRelayAPI, initialProjectId: st
           role: 'user' as const,
           content: {
             type: 'text' as const,
-            text: 'Write a status update for the week of the active Flow Relay project. Use set_active_project first if no project is active (list_projects shows the choices). Read list_work_items for the plan, list_raid for open risks and list_events for the last days of activity. Say what moved, what is blocked, what is at risk and what comes next, using item keys such as FR-12. Do not guess dates: take them from the plan. Keep it under 250 words.',
+            text: 'Write a status update for the week of the active Flow Relay project. If several projects are accessible and none is active, choose one with list_projects and set_active_project first. Read list_work_items for the plan, list_raid for open risks and list_events for the last days of activity. Say what moved, what is blocked, what is at risk and what comes next, using item keys such as FR-12. Do not guess dates: take them from the plan. Keep it under 250 words.',
           },
         },
       ],

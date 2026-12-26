@@ -13,7 +13,7 @@ import { createFlowRelayServer, normalizeProjectId, PKG_VERSION } from './server
 const apiKey = process.env.FLOWRELAY_API_KEY;
 if (!apiKey) {
   console.error('Error: FLOWRELAY_API_KEY environment variable is required.');
-  console.error('Create an API key at https://www.flowrelay.it/settings');
+  console.error('An API key belongs to one project. Create one for the project you want to use: https://www.flowrelay.it/settings#api-keys');
   process.exit(1);
 }
 

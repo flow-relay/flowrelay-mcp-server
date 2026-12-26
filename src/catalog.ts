@@ -315,9 +315,9 @@ export const TOOL_CATALOG_GROUPS: readonly ToolCatalogGroup[] = [
   {
     label: 'Context',
     tools: [
-      { name: 'get_workspace_context', summary: 'See the workspaces your key reaches, the active project and your role in it' },
-      { name: 'list_projects', summary: 'List personal and organization projects you can access' },
-      { name: 'set_active_project', summary: 'Set or clear the project the other tools work on' },
+      { name: 'get_workspace_context', summary: 'See the workspaces the connection reaches, the active project and your role in it' },
+      { name: 'list_projects', summary: 'List the project of your API key, or every project you can access with an OAuth connection' },
+      { name: 'set_active_project', summary: 'Choose the project the other tools work on when the connection reaches several' },
       { name: 'list_filter_options', summary: 'List selectable resources, branches, event types and priorities per source so filters use real values' },
     ],
   },
@@ -332,7 +332,7 @@ export const TOOL_CATALOG_GROUPS: readonly ToolCatalogGroup[] = [
     label: 'Integrations and events',
     tools: [
       { name: 'list_integrations', summary: 'List connected integrations in personal or project scope' },
-      { name: 'list_untracked_resources', summary: 'List discovered active resources not yet assigned to any project' },
+      { name: 'list_untracked_resources', summary: 'List discovered active resources not yet assigned to any project (OAuth connection only)' },
       { name: 'list_events', summary: 'Browse recent events in personal or project scope' },
     ],
   },
@@ -368,7 +368,7 @@ export const TOOL_CATALOG_GROUPS: readonly ToolCatalogGroup[] = [
       { name: 'generate_plan_review', summary: 'Generate a plan review for the active project' },
       { name: 'get_earned_value', summary: 'Get earned value management metrics for the project' },
       { name: 'list_raid', summary: 'List the project RAID register (risks, assumptions, issues and dependencies)' },
-      { name: 'get_portfolio', summary: 'Get portfolio-level overview across projects' },
+      { name: 'get_portfolio', summary: 'Get portfolio-level overview across projects (OAuth connection only)' },
       { name: 'get_forecast', summary: 'Get project forecast and schedule projections' },
       { name: 'plan_whatif', summary: 'Run a what-if scenario against the plan' },
       { name: 'list_automations', summary: 'List automation rules configured for the project' },

@@ -8,6 +8,11 @@ import { FlowRelayAPI } from '../src/api.js';
 import { createFlowRelayServer } from '../src/server.js';
 
 const API_KEY = 'fr_test_key';
+const PROJECT_KEY = 'fr_project_key';
+const LEGACY_KEY = 'fr_legacy_key';
+const LEGACY_SENTENCE = 'This API key is no longer supported. API keys are now scoped to one project. Create a new key in Settings > API keys: https://www.flowrelay.it/settings#api-keys';
+const ACCOUNT_LEVEL_SENTENCE = 'This API key is scoped to one project and this request reads account-level data. Use the OAuth connector or the web app instead.';
+const OTHER_PROJECT_SENTENCE = 'This API key is scoped to one project and cannot reach another one. Use a key created for that project.';
 
 const PROJECTS = {
   account_type: 'business',
@@ -143,7 +148,15 @@ before(async () => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
     };
-    if (req.headers.authorization !== `Bearer ${API_KEY}`) return reply(401, { error: 'Unauthorized' });
+    if (req.headers.authorization === `Bearer ${LEGACY_KEY}`) {
+      return reply(401, { error: LEGACY_SENTENCE, code: 'api_key_unsupported', settings_url: 'https://www.flowrelay.it/settings#api-keys' });
+    }
+    if (req.headers.authorization === `Bearer ${PROJECT_KEY}`) {
+      const requested = new URLSearchParams((req.url ?? '').split('?')[1]).get('project_id');
+      if (requested && requested !== PROJECTS.projects[1].id) return reply(403, { error: OTHER_PROJECT_SENTENCE, code: 'project_scope_mismatch' });
+      if (path === '/api/v1/portfolio' || path === '/api/v1/integrations/untracked') return reply(403, { error: ACCOUNT_LEVEL_SENTENCE, code: 'project_scope_unsupported' });
+      if (path === '/api/v1/projects') return reply(200, { ...PROJECTS, projects: [PROJECTS.projects[1]] });
+    } else if (req.headers.authorization !== `Bearer ${API_KEY}`) return reply(401, { error: 'Unauthorized' });
     if (path === '/api/v1/projects') return reply(200, PROJECTS);
     if (path === '/api/v1/events') return reply(200, { events: [{ id: 'ev-1', source: 'github', event_type: 'push', title: 'Push to main', content: '', created_at: '2026-09-10T09:00:00Z' }] });
     if (path === '/api/v1/handoffs' && req.method === 'POST') return reply(202, { jobId: 'job-1', status: 'pending' });
@@ -633,6 +646,79 @@ describe('project scope', () => {
     const text = textOf(await client.callTool({ name: 'get_workspace_context', arguments: {} }));
     assert.match(text, /Org project: Billing/);
     await client.callTool({ name: 'set_active_project', arguments: { clear: true } });
+  });
+});
+
+describe('project API keys', () => {
+  async function withKey(key: string, run: (keyed: Client) => Promise<void>, projectId: string | null = null) {
+    const server = createFlowRelayServer(new FlowRelayAPI(key, baseUrl), projectId);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const keyed = new Client({ name: 'keyed', version: '0.0.0' });
+    await keyed.connect(clientTransport);
+    captured.length = 0;
+    try {
+      await run(keyed);
+    } finally {
+      await keyed.close();
+    }
+  }
+
+  test('the only project is used without set_active_project', async () => {
+    await withKey(PROJECT_KEY, async (keyed) => {
+      const result = await keyed.callTool({ name: 'generate_handoff', arguments: {} });
+      assert.equal(textOf(result), HANDOFF.markdown);
+      const post = captured.find((r) => r.method === 'POST' && r.url === '/api/v1/handoffs');
+      assert.equal(JSON.parse(post!.body).project_id, PROJECTS.projects[1].id);
+      assert.equal(captured.filter((r) => r.url === '/api/v1/projects').length, 1);
+      assert.match(textOf(await keyed.callTool({ name: 'get_workspace_context', arguments: {} })), /Org project: Billing/);
+      assert.match(textOf(await keyed.callTool({ name: 'list_projects', arguments: {} })), /\[active\]/);
+    });
+  });
+
+  test('several projects are read once when no project is chosen', async () => {
+    await withKey(API_KEY, async (keyed) => {
+      await keyed.callTool({ name: 'list_events', arguments: {} });
+      await keyed.callTool({ name: 'list_events', arguments: {} });
+      assert.equal(captured.filter((r) => r.url === '/api/v1/projects').length, 1);
+      assert.ok(captured.filter((r) => r.url.startsWith('/api/v1/events')).every((r) => !r.url.includes('project_id')));
+    });
+  });
+
+  test('a configured project outside the key is reported instead of being replaced silently', async () => {
+    await withKey(PROJECT_KEY, async (keyed) => {
+      const result = await keyed.callTool({ name: 'generate_handoff', arguments: {} });
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /no longer accessible/);
+      assert.ok(!captured.some((r) => r.method === 'POST'));
+    }, PROJECTS.projects[0].id);
+  });
+
+  test('a legacy key surfaces the server sentence unchanged', async () => {
+    await withKey(LEGACY_KEY, async (keyed) => {
+      const result = await keyed.callTool({ name: 'list_projects', arguments: {} });
+      assert.equal(result.isError, true);
+      assert.equal(textOf(result), `Could not list projects: ${LEGACY_SENTENCE}`);
+    });
+  });
+
+  test('account-level tools surface the refusal of a project key', async () => {
+    await withKey(PROJECT_KEY, async (keyed) => {
+      const portfolio = await keyed.callTool({ name: 'get_portfolio', arguments: { organization_id: PORTFOLIO.organizationId } });
+      assert.equal(portfolio.isError, true);
+      assert.equal(textOf(portfolio), `Could not read the portfolio: ${ACCOUNT_LEVEL_SENTENCE}`);
+      const untracked = await keyed.callTool({ name: 'list_untracked_resources', arguments: {} });
+      assert.equal(untracked.isError, true);
+      assert.equal(textOf(untracked), `Failed to list untracked resources: ${ACCOUNT_LEVEL_SENTENCE}`);
+    });
+  });
+
+  test('set_active_project with a project outside the key surfaces the server sentence', async () => {
+    await withKey(PROJECT_KEY, async (keyed) => {
+      const result = await keyed.callTool({ name: 'set_active_project', arguments: { project_id: PROJECTS.projects[0].id } });
+      assert.equal(result.isError, true);
+      assert.equal(textOf(result), `Could not set active project: ${OTHER_PROJECT_SENTENCE}`);
+    });
   });
 });
 

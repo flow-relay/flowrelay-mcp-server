@@ -6,12 +6,13 @@ Flow Relay MCP Server adds project-aware, multi-tenant Flow Relay tools to any M
 
 It connects to Flow Relay API v1 using an API key and supports:
 
-- Project scope (personal project or organization project). Every handoff and AI insight is tied to a project. Events and integrations remain user-level.
+- One project per API key (a personal project or an organization project). The key reaches only that project and the server selects it by itself.
+- Every project of your account through the hosted server, which signs you in with OAuth.
 
 ## Package
 
 - Name: @flowrelay/mcp-server
-- Version: 1.10.4
+- Version: 1.11.0
 
 ## Supported Sources (52 Integrations)
 
@@ -34,12 +35,12 @@ Flow Relay MCP Server supports 52 integration sources across the entire engineer
 
 The server currently exposes 40 tools, 3 prompts, 2 resource templates (the latest handoff of a project and a generation job) and 6 interactive views for MCP Apps hosts, drawn in the Flow Relay Avorio and Sera palettes and following the host's light or dark theme. The ten data tools also return structured content. Every tool carries a `title` and the four MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`): the `list_*` and `get_*` tools, `discord_list_channels` and `ask_project` are read-only and idempotent, the `generate_*` tools (including `generate_plan_review`), `plan_whatif`, `apply_template`, `create_work_item`, `create_raid_entry` and `request_change` add something and are not idempotent (each call runs a generation, creates items or an entry or files a request), `link_evidence` adds a link and is idempotent (the same link twice leaves the item unchanged) and five tools carry `destructiveHint: true`, so clients can ask before they run: `delete_work_item` and `update_work_item` (idempotent: the deletion can be restored from the change history and the same values twice leave the item unchanged) and `resolve_suggestion`, `decide_approval` and `discord_send_message` (not idempotent: each call applies a change, decides a request or posts a message that cannot be taken back).
 
-- `get_workspace_context`: Show the workspaces the API key reaches (how many personal projects, each organization by name with your role), how many projects it can open, the active project and your role in it.
-- `list_projects`: List every accessible project (personal and organization) with id, scope, role and the prefix of its work item keys.
-- `set_active_project`: Set or clear the active project for subsequent tool calls so `project_id` can be omitted.
+- `get_workspace_context`: Show the workspaces the connection reaches (how many personal projects, each organization by name with your role), how many projects it can open, the active project and your role in it.
+- `list_projects`: List the project of the API key, or every accessible project (personal and organization) with an OAuth connection, with id, scope, role and the prefix of its work item keys.
+- `set_active_project`: Choose the project that later tool calls use when `project_id` is omitted. Useful when an OAuth connection reaches several projects; the project of an API key is used automatically.
 - `list_filter_options`: List selectable resources (projects/repos/channels/boards), branches, event types and priorities per source for a project. Call this before generating so handoff and insight filters use real values instead of guesses. Also reports whether Figma visual context is selectable (requires Global processing region).
 - `list_handoffs`: List handoffs for the active project or across accessible projects. Filter by status (`active`, `archived` or `all`). Outputs server-rendered Markdown.
-- `generate_handoff`: Generate an async handoff with automated polling until completion. Requires active project or explicit `project_id`. Accepts per-source `filters` (`projects`, `eventTypes`, `branches`, `priorities`).
+- `generate_handoff`: Generate an async handoff with automated polling until completion. Works on the project of the API key, the active project or an explicit `project_id`. Accepts per-source `filters` (`projects`, `eventTypes`, `branches`, `priorities`).
 - `generate_correlation_insight`: Generate a cross-source correlation insight. Accepts per-source `filters`.
 - `generate_onboarding_brief`: Generate an onboarding brief insight. Accepts per-source `filters`.
 - `generate_architecture_insight`: Generate an architecture insight. Accepts per-source `filters`.
@@ -49,10 +50,10 @@ The server currently exposes 40 tools, 3 prompts, 2 resource templates (the late
 - `list_insights`: List project AI insights by kind and status.
 - `list_integrations`: List connected integrations in personal or project scope.
 - `list_events`: Browse recent events in personal or project scope.
-- `list_untracked_resources`: List event-producing resources not scoped to any project (useful for discovering unassigned activity).
+- `list_untracked_resources`: List event-producing resources not scoped to any project (useful for discovering unassigned activity). Needs an OAuth connection.
 - `discord_list_channels`: List text channels in connected Discord servers.
 - `discord_send_message`: Send a Discord message – plain text, or attach a rendered Markdown artifact (`last_handoff`, `last_correlation`, `last_onboarding`, `last_architecture` or `last_release_notes`) as a `.md` file.
-- `list_my_work`: List the work items assigned to you across every accessible project (open items plus those finished in the last 7 days) with status, progress and dates.
+- `list_my_work`: List the work items assigned to you across every project the connection reaches (open items plus those finished in the last 7 days) with status, progress and dates.
 - `list_work_items`: List the tasks and milestones of a project plan with key, status, progress, dates and assignees. Filter by status or to your own items (`mine`); paginate with `cursor`.
 - `get_work_item`: Read one work item by key (such as `FR-12`) or id: description, dates, assignees, dependencies, linked evidence and comment count.
 - `create_work_item`: Create a task or milestone, optionally nested under a parent, with a duration (`3d`, `2w`, `4h`), a deadline and `assign_to_me`.
@@ -61,7 +62,7 @@ The server currently exposes 40 tools, 3 prompts, 2 resource templates (the late
 - `link_evidence`: Attach an https link (pull request, commit, build, deploy, incident, document) to an item as evidence, with an optional title, kind and time.
 - `list_raid`: Read the RAID register of a project: risks, assumptions, issues, decisions and dependencies with their score (probability times impact) and response. Filter by type and status; entries that are not closed by default.
 - `get_earned_value`: Read the cost picture of a project plan at its status date – planned and actual cost, planned value, earned value, variances, SPI, CPI, TCPI and the estimates at completion – against a baseline. Project managers only, on plans that include costs.
-- `get_portfolio`: Read the portfolio of an organization – every project you can open with its progress, forecast finish, next milestone, open risks and health (on track, at risk or off track, computed every night from the plan and the build, deploy and incident signals, or set by hand by a project manager) – to see which projects need attention. Business plan and above.
+- `get_portfolio`: Read the portfolio of an organization – every project you can open with its progress, forecast finish, next milestone, open risks and health (on track, at risk or off track, computed every night from the plan and the build, deploy and incident signals, or set by hand by a project manager) – to see which projects need attention. Business plan and above. Needs an OAuth connection.
 - `get_forecast`: Forecast when a project plan finishes by simulating it thousands of times – the finish of the project and of each milestone as the dates by which half, four out of five and nineteen out of twenty of the runs are done, the chance of meeting the target or a deadline and the items most often on the critical path. Business plan and above.
 - `plan_whatif`: Ask a what-if question about a plan in words (for example, what if the payment integration takes three weeks longer?): the model turns it into changes to the work and the scheduler computes the new finish dates. Nothing is saved.
 - `list_automations`: List the automation rules of a plan as sentences, with how often they ran and how the last run went. Read only; the rules are changed in the app.
@@ -69,7 +70,7 @@ The server currently exposes 40 tools, 3 prompts, 2 resource templates (the late
 - `apply_template`: Add a saved template to a plan, at the top level or under an item key. Project managers only.
 - `list_approvals`: List the change requests of a plan: what was asked in plain language, who asked, who decided and what they said. Business plan and above, organization projects.
 - `request_change`: Ask for a change to an item (status, progress, priority, blocked flag, duration or deadline) that a second person must approve. It only files the request; approving applies it. Business plan and above, organization projects.
-- `resolve_suggestion`: Accept or dismiss one pending suggestion from `list_suggestions`. Accepting applies it to the plan as the key owner.
+- `resolve_suggestion`: Accept or dismiss one pending suggestion from `list_suggestions`. Accepting applies it to the plan as the user behind the connection.
 - `create_raid_entry`: Add a risk, assumption, issue, decision or dependency to the register of a plan, with optional probability and impact from 1 to 5, response and due date.
 - `delete_work_item`: Delete a work item and everything under it. One batch in the change history, so a project manager can restore it. Contributors can delete only items they created.
 - `decide_approval`: Approve, reject or withdraw a change request from `list_approvals`. A request needs a second person; only its author can withdraw it.
@@ -94,15 +95,27 @@ When calling `generate_handoff`, insight tools or `generate_release_notes`, per-
 - `branches`: Git branch names (`main`, `develop`) – git sources only (`github`, `gitlab`, `bitbucket`, `azure_devops`).
 - `priorities`: Priority values – supported on `github` (security alerts), `jira`, `jira_service_management`, `linear`, `sentry`, `pagerduty`, `incident_io`, `clickup`, `zendesk`, `snyk`, `grafana`, `alertmanager`, `new_relic`, `hubspot` and `salesforce`.
 
+## API Keys
+
+An API key belongs to one project. Create one for each project you want to connect at https://www.flowrelay.it/settings#api-keys (Settings > API keys):
+
+1. Pick the project. The server uses it automatically, so there is no project id to configure and no `set_active_project` call to make.
+2. Pick the permissions: full access, read and write without AI, or read only. Tools that run a model (`generate_*`, `ask_project`, `plan_whatif`) need full access.
+3. Pick when the key expires, then copy it. Flow Relay shows it once.
+
+To work on two projects from one client, add the server twice under two names, each with its own key, or connect to `https://www.flowrelay.it/mcp` with OAuth, which reaches every project you can open. `list_untracked_resources` and `get_portfolio` read account-level data, so they work only with OAuth.
+
+Keys created before keys were scoped to a project no longer work. Every tool then answers: `This API key is no longer supported. API keys are now scoped to one project. Create a new key in Settings > API keys: https://www.flowrelay.it/settings#api-keys`. Create a new key and replace the old one in `FLOWRELAY_API_KEY`.
+
 ## Environment Variables
 
 Required:
 
-- `FLOWRELAY_API_KEY`: Your Flow Relay API key (`fr_...`).
+- `FLOWRELAY_API_KEY`: Your Flow Relay API key (`fr_...`), created for the project you want to use.
 
 Optional:
 
-- `FLOWRELAY_PROJECT_ID`: Initial active project context for project-aware tools.
+- `FLOWRELAY_PROJECT_ID`: Not needed with a project API key. If you still set it, it must be the project of the key.
 - `FLOWRELAY_BASE_URL`: Base URL of the Flow Relay API (defaults to `https://www.flowrelay.it`).
 
 ## Quick Start
@@ -116,8 +129,7 @@ Add this to the MCP config file of your client (the `mcpServers` block most clie
       "command": "npx",
       "args": ["-y", "@flowrelay/mcp-server"],
       "env": {
-        "FLOWRELAY_API_KEY": "fr_your_api_key_here",
-        "FLOWRELAY_PROJECT_ID": "your_project_id"
+        "FLOWRELAY_API_KEY": "fr_your_api_key_here"
       }
     }
   }
@@ -138,19 +150,19 @@ Assistants that load plugins can install Flow Relay without editing a config fil
 
 The plugin is at https://github.com/flow-relay/flowrelay-agent-plugin with the install steps for each client. The MCP documentation at https://www.flowrelay.it/docs/mcp covers the hosted server and the setup of every other MCP client. Cline installs from [llms-install.md](llms-install.md).
 
-## Multi-Tenant Behavior
+## Project Selection
 
-- Every handoff and insight is tied to a project; you need an active project (`set_active_project`) or `project_id`. Events and integrations remain user-level.
-- You can select a project during the MCP session with `set_active_project`.
-- You can override scope per call by passing `project_id` where supported.
+- With an API key, or with any connection that reaches exactly one project, that project is used automatically.
+- With an OAuth connection that reaches several projects, choose one with `set_active_project` or pass `project_id` on each call.
+- `generate_correlation_insight`, `generate_onboarding_brief`, `generate_architecture_insight`, `generate_release_notes`, `list_insights` and `list_digests` always take `project_id`; `list_projects` returns it.
+- An API key cannot reach another project: a different `project_id` is refused.
 
 Recommended flow:
 
 1. Call `get_workspace_context`
-2. Call `list_projects`
-3. Call `set_active_project`
-4. Call `list_filter_options` to inspect selectable resources
-5. Run handoff, insight, Q&A and query tools in the selected scope
+2. With several projects, call `list_projects` and `set_active_project`
+3. Call `list_filter_options` to inspect selectable resources
+4. Run handoff, insight, Q&A and query tools in the selected scope
 
 ## Local Development
 
@@ -175,13 +187,19 @@ npm pack
 - Error: Missing `FLOWRELAY_API_KEY`
   - Set `FLOWRELAY_API_KEY` in your MCP client configuration.
 - Project not found or inaccessible
-  - Run `list_projects` and use one of the returned IDs.
+  - Run `list_projects` and use one of the returned IDs. An API key returns only its own project.
 - No events or handoffs returned
   - Verify active scope and data availability in that scope.
-- `Flow Relay answered 401: ...`
-  - The key is missing, malformed or revoked. Create a new one in Settings > API keys and update `FLOWRELAY_API_KEY`.
-- `Flow Relay answered 429: ...`
-  - Too many requests in a minute. Wait and retry.
+- `This API key is no longer supported. ...`
+  - The key was created before keys were scoped to one project. Create a new one at https://www.flowrelay.it/settings#api-keys and update `FLOWRELAY_API_KEY`.
+- The key is not valid, was revoked or has expired
+  - Create a new one at the same address and update `FLOWRELAY_API_KEY`.
+- `This API key is scoped to one project and ...`
+  - The call names another project or reads account-level data. Use a key created for that project or the hosted server with OAuth.
+- A missing permission
+  - The key was created as read only or without AI. Create one with the permission the message names.
+- Too many requests
+  - Wait a minute and retry.
 - `Could not reach Flow Relay at ...` or `did not answer within 30 seconds`
   - Check the network and `FLOWRELAY_BASE_URL` (default `https://www.flowrelay.it`).
 

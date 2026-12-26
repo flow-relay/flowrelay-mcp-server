@@ -422,10 +422,29 @@ function apiErrorMessage(status: number, said: string | undefined, keyHint: stri
 }
 
 export class FlowRelayApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
     this.name = 'FlowRelayApiError';
   }
+}
+
+const KEY_REFUSAL_CODES = new Set([
+  'api_key_missing',
+  'api_key_malformed',
+  'api_key_invalid',
+  'api_key_unsupported',
+  'api_key_expired',
+  'api_key_surface_unsupported',
+  'insufficient_scope',
+  'project_scope_mismatch',
+  'project_scope_unsupported',
+  'project_source_not_followed',
+  'rate_limited',
+]);
+
+function apiError(status: number, body: { error?: string; code?: string }, keyHint: string): FlowRelayApiError {
+  if (body.error && body.code && KEY_REFUSAL_CODES.has(body.code)) return new FlowRelayApiError(body.error, status, body.code);
+  return new FlowRelayApiError(apiErrorMessage(status, body.error, keyHint), status);
 }
 
 const MAX_POLL_INTERVAL_MS = 10_000;
@@ -464,7 +483,7 @@ export class FlowRelayAPI {
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new FlowRelayApiError(apiErrorMessage(res.status, (body as { error?: string }).error, 'Check FLOWRELAY_API_KEY: it must be an active key from Settings > API keys on flowrelay.it.'), res.status);
+      throw apiError(res.status, body as { error?: string; code?: string }, 'Check FLOWRELAY_API_KEY: it must be an active key from Settings > API keys on flowrelay.it.');
     }
     if (res.status === 204) return { status: 204, body: {} as T };
     return { status: res.status, body: (await res.json()) as T };
