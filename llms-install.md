@@ -7,7 +7,7 @@ Flow Relay gives an agent the context of a team's work: handoffs, insights and a
 - A Flow Relay account with at least one project (https://www.flowrelay.it). Neither option below creates an account or a project. If the user has none, stop and ask them to create one.
 - Option A needs only a web browser. Option B needs Node.js 26 or later (`node --version`) and a Flow Relay API key, which belongs to one project.
 
-Use option A unless the user asks for a local process or Cline cannot start a browser sign-in. Both options expose the same 40 tools. Option A reaches every project the user can open; option B reaches the one project of the key, and `list_untracked_resources` and `get_portfolio` do not work with it.
+Use option A unless the user asks for a local process or Cline cannot start a browser sign-in. There are 40 tools in all and a connection lists those its access allows. Option A reaches every project the user can open and lists all 40 when the user grants every permission. Option B reaches the one project of the key and lists 38 with a full-access key: `list_untracked_resources` and `get_portfolio` are left out. A key without AI lists 30 and a read-only key 20.
 
 ## Option A: the hosted server with a browser sign-in
 
@@ -78,9 +78,10 @@ Useful first requests once it works: `list_handoffs` to read the latest handoff 
 
 - `This API key is no longer supported`: the key was created before keys were scoped to one project. Ask the user to create a new one at https://www.flowrelay.it/settings#api-keys and update `FLOWRELAY_API_KEY`.
 - The key is not valid, was revoked or has expired: create a new one at the same address. With option A, run the authorization again.
-- `This API key is scoped to one project`: the call needs another project or account-level data. Use a key created for that project or option A.
+- `This API key is scoped to one project`: the call names another project. Use a key created for that project or option A.
 - The consent screen says the connection can't be authorized: start the connection again from Cline, because a sign-in that expired or stopped halfway cannot be resumed.
 - `Could not reach Flow Relay` or no answer within 30 seconds: check the network. Only set `FLOWRELAY_BASE_URL` if the user runs their own deployment.
+- A tool is not in the list: the connection was not given that access. Create a key with more access and restart the server, or connect again with option A and leave Generate and Change ticked. `list_untracked_resources` and `get_portfolio` are listed only with option A.
 - `Project not found or inaccessible`: use an id from `list_projects`.
 - The local server will not start: check that `node --version` prints v26 or later.
 

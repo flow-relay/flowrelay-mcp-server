@@ -2,14 +2,20 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { readAccess } from '../src/access.js';
 import { FlowRelayAPI } from '../src/api.js';
+import { limitTools, type ToolAccess } from '../src/catalog.js';
 import { createFlowRelayServer } from '../src/server.js';
 
 const API_KEY = 'fr_test_key';
 const PROJECT_KEY = 'fr_project_key';
 const LEGACY_KEY = 'fr_legacy_key';
+const SLOW_KEY = 'fr_slow_key';
+const READ_KEY = 'fr_read_key';
 const LEGACY_SENTENCE = 'This API key is no longer supported. API keys are now scoped to one project. Create a new key in Settings > API keys: https://www.flowrelay.it/settings#api-keys';
 const ACCOUNT_LEVEL_SENTENCE = 'This API key is scoped to one project and this request reads account-level data. Use the OAuth connector or the web app instead.';
 const OTHER_PROJECT_SENTENCE = 'This API key is scoped to one project and cannot reach another one. Use a key created for that project.';
@@ -151,6 +157,10 @@ before(async () => {
     if (req.headers.authorization === `Bearer ${LEGACY_KEY}`) {
       return reply(401, { error: LEGACY_SENTENCE, code: 'api_key_unsupported', settings_url: 'https://www.flowrelay.it/settings#api-keys' });
     }
+    if (req.headers.authorization === `Bearer ${SLOW_KEY}`) return;
+    if (req.headers.authorization === `Bearer ${READ_KEY}`) {
+      return reply(200, { access: { kind: 'api_key', project_id: PROJECTS.projects[1].id, scopes: ['mcp:read'] }, ...PROJECTS, projects: [PROJECTS.projects[1]] });
+    }
     if (req.headers.authorization === `Bearer ${PROJECT_KEY}`) {
       const requested = new URLSearchParams((req.url ?? '').split('?')[1]).get('project_id');
       if (requested && requested !== PROJECTS.projects[1].id) return reply(403, { error: OTHER_PROJECT_SENTENCE, code: 'project_scope_mismatch' });
@@ -215,6 +225,7 @@ before(async () => {
 after(async () => {
   await client.close();
   http.close();
+  http.closeAllConnections();
 });
 
 function textOf(result: Awaited<ReturnType<Client['callTool']>>) {
@@ -792,5 +803,127 @@ describe('interactive views', () => {
   test('wait false returns a job link instead of waiting', async () => {
     const result = await client.callTool({ name: 'generate_handoff', arguments: { project_id: PROJECTS.projects[1].id, wait: false } });
     assert.match(String((result.content as Array<{ text?: string }>)[0].text), /flowrelay:\/\/jobs\//);
+  });
+});
+
+describe('a connection lists only what its access allows', () => {
+  const FULL = ['mcp:read', 'mcp:write', 'mcp:ai'];
+  const ACCOUNT_LEVEL = ['get_portfolio', 'list_untracked_resources'];
+  const AI = [
+    'ask_project', 'generate_architecture_insight', 'generate_correlation_insight', 'generate_handoff',
+    'generate_onboarding_brief', 'generate_plan_review', 'generate_release_notes', 'plan_whatif',
+  ];
+  const CHANGES = [
+    'apply_template', 'create_raid_entry', 'create_work_item', 'decide_approval', 'delete_work_item',
+    'discord_send_message', 'link_evidence', 'request_change', 'resolve_suggestion', 'update_work_item',
+  ];
+  const AI_PROMPTS = ['handoff_for_branch', 'onboard_me'];
+
+  async function withAccess(access: ToolAccess, run: (limited: Client) => Promise<void>) {
+    const server = createFlowRelayServer(new FlowRelayAPI(PROJECT_KEY, baseUrl), null);
+    limitTools(server, access);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const limited = new Client({ name: 'limited', version: '0.0.0' });
+    await limited.connect(clientTransport);
+    try {
+      await run(limited);
+    } finally {
+      await limited.close();
+    }
+  }
+
+  async function collectStderr<T>(run: () => Promise<T>): Promise<{ result: T; lines: string[] }> {
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => { lines.push(args.join(' ')); };
+    try {
+      return { result: await run(), lines };
+    } finally {
+      console.error = original;
+    }
+  }
+
+  const CASES: Array<{ label: string; access: ToolAccess; count: number; absent: string[]; absentPrompts: string[] }> = [
+    { label: 'OAuth with every scope', access: { projectBound: false, scopes: FULL }, count: 40, absent: [], absentPrompts: [] },
+    { label: 'project key, full access', access: { projectBound: true, scopes: FULL }, count: 38, absent: ACCOUNT_LEVEL, absentPrompts: [] },
+    { label: 'project key without AI', access: { projectBound: true, scopes: ['mcp:read', 'mcp:write'] }, count: 30, absent: [...ACCOUNT_LEVEL, ...AI], absentPrompts: AI_PROMPTS },
+    { label: 'project key, read only', access: { projectBound: true, scopes: ['mcp:read'] }, count: 20, absent: [...ACCOUNT_LEVEL, ...AI, ...CHANGES], absentPrompts: AI_PROMPTS },
+  ];
+
+  for (const { label, access, count, absent, absentPrompts } of CASES) {
+    test(`${label}: ${count} tools`, async () => {
+      const all = (await client.listTools()).tools.map((t) => t.name);
+      const allPrompts = (await client.listPrompts()).prompts.map((p) => p.name);
+      await withAccess(access, async (limited) => {
+        const listed = (await limited.listTools()).tools.map((t) => t.name);
+        assert.equal(listed.length, count);
+        assert.deepEqual(all.filter((name) => !listed.includes(name)).sort(), [...absent].sort());
+        const prompts = (await limited.listPrompts()).prompts.map((p) => p.name);
+        assert.deepEqual(allPrompts.filter((name) => !prompts.includes(name)).sort(), absentPrompts);
+        assert.equal((await limited.listResourceTemplates()).resourceTemplates.length, 2);
+      });
+    });
+  }
+
+  test('a tool or prompt that is left out is refused when called, before any request', async () => {
+    await withAccess({ projectBound: true, scopes: ['mcp:read'] }, async (limited) => {
+      captured.length = 0;
+      await assert.rejects(limited.callTool({ name: 'get_portfolio', arguments: { organization_id: PORTFOLIO.organizationId } }), /get_portfolio/);
+      await assert.rejects(limited.callTool({ name: 'generate_handoff', arguments: {} }), /generate_handoff/);
+      await assert.rejects(limited.getPrompt({ name: 'handoff_for_branch', arguments: { branch: 'main' } }), /handoff_for_branch/);
+      assert.deepEqual(captured, []);
+    });
+  });
+
+  test('a connection without the read scope lists no tool that reads', async () => {
+    await withAccess({ projectBound: false, scopes: ['mcp:ai'] }, async (limited) => {
+      assert.deepEqual((await limited.listTools()).tools, []);
+    });
+  });
+
+  test('the access of the key comes from /projects', async () => {
+    const { result, lines } = await collectStderr(() => readAccess(new FlowRelayAPI(READ_KEY, baseUrl)));
+    assert.deepEqual(result, { projectBound: true, scopes: ['mcp:read'] });
+    assert.deepEqual(lines, []);
+  });
+
+  test('a refused, a slow and an older /projects all fall back to a full-access project key and say so in one line', async () => {
+    const cases: Array<[string, RegExp]> = [
+      [LEGACY_KEY, /no longer supported/],
+      [SLOW_KEY, /did not answer/],
+      [API_KEY, /did not say what this API key can do/],
+    ];
+    for (const [key, reason] of cases) {
+      const { result, lines } = await collectStderr(() => readAccess(new FlowRelayAPI(key, baseUrl), key === SLOW_KEY ? 50 : undefined));
+      assert.deepEqual(result, { projectBound: true, scopes: FULL }, key);
+      assert.equal(lines.length, 1, key);
+      assert.match(lines[0], reason);
+      assert.doesNotMatch(lines[0], /\n/);
+      assert.ok(!lines[0].includes(key), 'the key is never printed');
+    }
+  });
+
+  test('the command itself starts with the tools of its key, also when the check fails', async () => {
+    for (const [key, count] of [[READ_KEY, 20], [LEGACY_KEY, 38]] as const) {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: ['--import', 'tsx', fileURLToPath(new URL('../src/index.ts', import.meta.url))],
+        cwd: fileURLToPath(new URL('..', import.meta.url)),
+        env: { FLOWRELAY_API_KEY: key, FLOWRELAY_BASE_URL: baseUrl },
+        stderr: 'pipe',
+      });
+      let stderr = '';
+      transport.stderr?.on('data', (chunk) => { stderr += String(chunk); });
+      const spawned = new Client({ name: 'stdio', version: '0.0.0' });
+      await spawned.connect(transport);
+      try {
+        assert.equal((await spawned.listTools()).tools.length, count);
+        assert.equal(stderr.includes('Could not check'), key === LEGACY_KEY);
+        assert.ok(!stderr.includes(key), 'the key is never printed');
+      } finally {
+        await spawned.close();
+      }
+    }
   });
 });

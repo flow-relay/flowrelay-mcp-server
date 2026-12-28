@@ -2,6 +2,20 @@
 
 All notable changes to `@flowrelay/mcp-server`. Version numbers move in lockstep with the VS Code extension for any change to the tool vocabulary or to a source's capabilities; releases that only touch one surface (an extension-only UI fix, a server-only dependency bump) advance that surface alone.
 
+## 1.12.0 – 2026-12-28
+
+### Changed
+- A connection lists only the tools and prompts it can use. There are still 40 tools in all. An OAuth connection with every permission lists the 40, an API key with full access 38, a key without AI 30 and a read-only key 20. A tool that is left out is also refused when a client calls it by name.
+- `list_untracked_resources` and `get_portfolio` read account-level data, so an API key no longer lists them. `handoff_for_branch` and `onboard_me` generate a document, so they are listed only when the connection can run AI. The two resource templates are always there.
+- At start-up the server asks Flow Relay what the key can do and waits up to 5 seconds. Without an answer it lists the 38 tools of a full-access key and writes the reason to stderr.
+- Server instructions tell the assistant that a tool it does not see is outside the access of the connection. The descriptions of the two account-level tools no longer mention OAuth.
+
+### Fixed
+- `list_untracked_resources` no longer mentions a CLI, which does not exist: resources are mapped to projects in the web dashboard.
+- The optional `project_id` of `generate_handoff`, `list_handoffs`, `list_events` and `list_integrations` and the `clear` option of `set_active_project` say what happens when one project is accessible, as with an API key, and when several are.
+- Server instructions name all five kinds of insight, release notes and plan review included, and explain how to follow a generation started with `wait` set to false.
+- `list_suggestions` says that a suggestion can also be accepted with `resolve_suggestion`.
+
 ## 1.11.0 – 2026-12-26
 
 ### Changed

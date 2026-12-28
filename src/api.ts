@@ -37,6 +37,7 @@ export interface TenantContext {
   account_type: AccountType;
   organizations: TenantOrganization[];
   projects: TenantProject[];
+  access?: unknown;
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
@@ -494,8 +495,8 @@ export class FlowRelayAPI {
     return body;
   }
 
-  async listProjects() {
-    return this.request<TenantContext>('/projects');
+  async listProjects(timeoutMs?: number) {
+    return this.request<TenantContext>('/projects', undefined, timeoutMs);
   }
 
   async getHandoffFilters(

@@ -261,6 +261,100 @@ export function registerAppViews(server: McpServer, html: Record<AppView, string
   }
 }
 
+export interface AccessNeed {
+  readonly scopes: readonly string[];
+  readonly account: boolean;
+}
+
+export interface ToolAccess {
+  readonly projectBound: boolean;
+  readonly scopes: readonly string[];
+}
+
+// BEGIN access map, written by npm run mcp:catalog
+export const TOOL_ACCESS: Readonly<Record<string, AccessNeed>> = {
+  get_workspace_context: { scopes: ['mcp:read'], account: false },
+  list_projects: { scopes: ['mcp:read'], account: false },
+  set_active_project: { scopes: ['mcp:read'], account: false },
+  list_handoffs: { scopes: ['mcp:read'], account: false },
+  generate_handoff: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  list_integrations: { scopes: ['mcp:read'], account: false },
+  list_untracked_resources: { scopes: ['mcp:read'], account: true },
+  list_events: { scopes: ['mcp:read'], account: false },
+  discord_list_channels: { scopes: ['mcp:read'], account: false },
+  discord_send_message: { scopes: ['mcp:write'], account: false },
+  generate_correlation_insight: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  generate_onboarding_brief: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  generate_architecture_insight: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  generate_release_notes: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  list_digests: { scopes: ['mcp:read'], account: false },
+  list_insights: { scopes: ['mcp:read'], account: false },
+  ask_project: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  list_filter_options: { scopes: ['mcp:read'], account: false },
+  list_work_items: { scopes: ['mcp:read'], account: false },
+  get_work_item: { scopes: ['mcp:read'], account: false },
+  list_my_work: { scopes: ['mcp:read'], account: false },
+  create_work_item: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  update_work_item: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  list_suggestions: { scopes: ['mcp:read'], account: false },
+  link_evidence: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  generate_plan_review: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  get_earned_value: { scopes: ['mcp:read'], account: false },
+  list_raid: { scopes: ['mcp:read'], account: false },
+  get_portfolio: { scopes: ['mcp:read'], account: true },
+  get_forecast: { scopes: ['mcp:read'], account: false },
+  plan_whatif: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  list_automations: { scopes: ['mcp:read'], account: false },
+  list_templates: { scopes: ['mcp:read'], account: false },
+  apply_template: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  list_approvals: { scopes: ['mcp:read'], account: false },
+  request_change: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  resolve_suggestion: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  create_raid_entry: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  delete_work_item: { scopes: ['mcp:read', 'mcp:write'], account: false },
+  decide_approval: { scopes: ['mcp:read', 'mcp:write'], account: false },
+};
+
+export const PROMPT_ACCESS: Readonly<Record<string, AccessNeed>> = {
+  handoff_for_branch: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  onboard_me: { scopes: ['mcp:read', 'mcp:ai'], account: false },
+  weekly_status: { scopes: ['mcp:read'], account: false },
+};
+// END access map
+
+interface TrackedHandle {
+  need: AccessNeed | undefined;
+  disable: () => void;
+}
+
+const trackedHandles = new WeakMap<McpServer, TrackedHandle[]>();
+
+export function trackHandles(server: McpServer): void {
+  const handles: TrackedHandle[] = [];
+  trackedHandles.set(server, handles);
+  const registerTool = server.registerTool.bind(server);
+  const registerPrompt = server.registerPrompt.bind(server);
+  server.registerTool = ((...args: Parameters<typeof registerTool>) => {
+    const handle = registerTool(...args);
+    handles.push({ need: TOOL_ACCESS[args[0]], disable: () => handle.disable() });
+    return handle;
+  }) as McpServer['registerTool'];
+  server.registerPrompt = ((...args: Parameters<typeof registerPrompt>) => {
+    const handle = registerPrompt(...args);
+    handles.push({ need: PROMPT_ACCESS[args[0]], disable: () => handle.disable() });
+    return handle;
+  }) as McpServer['registerPrompt'];
+}
+
+export function limitTools(server: McpServer, access: ToolAccess): void {
+  const handles = trackedHandles.get(server);
+  if (!handles) throw new Error('limitTools needs a server whose registrations were tracked.');
+  for (const { need, disable } of handles) {
+    const allowed = need && !(need.account && access.projectBound) && need.scopes.every((scope) => access.scopes.includes(scope));
+    if (!allowed) disable();
+  }
+}
+
 /** What a generation tool answers when called with wait set to false. */
 export function jobStartedText(jobId: string): string {
   return `Started. The artifact is not ready yet: read flowrelay://jobs/${jobId} for its state, and again in a few seconds until it shows the finished document.`;

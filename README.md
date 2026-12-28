@@ -12,7 +12,7 @@ It connects to Flow Relay API v1 using an API key and supports:
 ## Package
 
 - Name: @flowrelay/mcp-server
-- Version: 1.11.0
+- Version: 1.12.0
 
 ## Supported Sources (52 Integrations)
 
@@ -33,7 +33,7 @@ Flow Relay MCP Server supports 52 integration sources across the entire engineer
 
 ## What Is Included
 
-The server currently exposes 40 tools, 3 prompts, 2 resource templates (the latest handoff of a project and a generation job) and 6 interactive views for MCP Apps hosts, drawn in the Flow Relay Avorio and Sera palettes and following the host's light or dark theme. The ten data tools also return structured content. Every tool carries a `title` and the four MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`): the `list_*` and `get_*` tools, `discord_list_channels` and `ask_project` are read-only and idempotent, the `generate_*` tools (including `generate_plan_review`), `plan_whatif`, `apply_template`, `create_work_item`, `create_raid_entry` and `request_change` add something and are not idempotent (each call runs a generation, creates items or an entry or files a request), `link_evidence` adds a link and is idempotent (the same link twice leaves the item unchanged) and five tools carry `destructiveHint: true`, so clients can ask before they run: `delete_work_item` and `update_work_item` (idempotent: the deletion can be restored from the change history and the same values twice leave the item unchanged) and `resolve_suggestion`, `decide_approval` and `discord_send_message` (not idempotent: each call applies a change, decides a request or posts a message that cannot be taken back).
+A connection lists only the tools and prompts its access allows: there are 40 tools in all and an API key with full access lists 38 of them (see [API Keys](#api-keys)). The server also offers up to 3 prompts, 2 resource templates (the latest handoff of a project and a generation job) and 6 interactive views for MCP Apps hosts, drawn in the Flow Relay Avorio and Sera palettes and following the host's light or dark theme. The ten data tools also return structured content. Every tool carries a `title` and the four MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`): the `list_*` and `get_*` tools, `discord_list_channels` and `ask_project` are read-only and idempotent, the `generate_*` tools (including `generate_plan_review`), `plan_whatif`, `apply_template`, `create_work_item`, `create_raid_entry` and `request_change` add something and are not idempotent (each call runs a generation, creates items or an entry or files a request), `link_evidence` adds a link and is idempotent (the same link twice leaves the item unchanged) and five tools carry `destructiveHint: true`, so clients can ask before they run: `delete_work_item` and `update_work_item` (idempotent: the deletion can be restored from the change history and the same values twice leave the item unchanged) and `resolve_suggestion`, `decide_approval` and `discord_send_message` (not idempotent: each call applies a change, decides a request or posts a message that cannot be taken back).
 
 - `get_workspace_context`: Show the workspaces the connection reaches (how many personal projects, each organization by name with your role), how many projects it can open, the active project and your role in it.
 - `list_projects`: List the project of the API key, or every accessible project (personal and organization) with an OAuth connection, with id, scope, role and the prefix of its work item keys.
@@ -50,7 +50,7 @@ The server currently exposes 40 tools, 3 prompts, 2 resource templates (the late
 - `list_insights`: List project AI insights by kind and status.
 - `list_integrations`: List connected integrations in personal or project scope.
 - `list_events`: Browse recent events in personal or project scope.
-- `list_untracked_resources`: List event-producing resources not scoped to any project (useful for discovering unassigned activity). Needs an OAuth connection.
+- `list_untracked_resources`: List event-producing resources not scoped to any project (useful for discovering unassigned activity). Listed only with an OAuth connection.
 - `discord_list_channels`: List text channels in connected Discord servers.
 - `discord_send_message`: Send a Discord message – plain text, or attach a rendered Markdown artifact (`last_handoff`, `last_correlation`, `last_onboarding`, `last_architecture` or `last_release_notes`) as a `.md` file.
 - `list_my_work`: List the work items assigned to you across every project the connection reaches (open items plus those finished in the last 7 days) with status, progress and dates.
@@ -62,7 +62,7 @@ The server currently exposes 40 tools, 3 prompts, 2 resource templates (the late
 - `link_evidence`: Attach an https link (pull request, commit, build, deploy, incident, document) to an item as evidence, with an optional title, kind and time.
 - `list_raid`: Read the RAID register of a project: risks, assumptions, issues, decisions and dependencies with their score (probability times impact) and response. Filter by type and status; entries that are not closed by default.
 - `get_earned_value`: Read the cost picture of a project plan at its status date – planned and actual cost, planned value, earned value, variances, SPI, CPI, TCPI and the estimates at completion – against a baseline. Project managers only, on plans that include costs.
-- `get_portfolio`: Read the portfolio of an organization – every project you can open with its progress, forecast finish, next milestone, open risks and health (on track, at risk or off track, computed every night from the plan and the build, deploy and incident signals, or set by hand by a project manager) – to see which projects need attention. Business plan and above. Needs an OAuth connection.
+- `get_portfolio`: Read the portfolio of an organization – every project you can open with its progress, forecast finish, next milestone, open risks and health (on track, at risk or off track, computed every night from the plan and the build, deploy and incident signals, or set by hand by a project manager) – to see which projects need attention. Business plan and above. Listed only with an OAuth connection.
 - `get_forecast`: Forecast when a project plan finishes by simulating it thousands of times – the finish of the project and of each milestone as the dates by which half, four out of five and nineteen out of twenty of the runs are done, the chance of meeting the target or a deadline and the items most often on the critical path. Business plan and above.
 - `plan_whatif`: Ask a what-if question about a plan in words (for example, what if the payment integration takes three weeks longer?): the model turns it into changes to the work and the scheduler computes the new finish dates. Nothing is saved.
 - `list_automations`: List the automation rules of a plan as sentences, with how often they ran and how the last run went. Read only; the rules are changed in the app.
@@ -79,6 +79,8 @@ The server currently exposes 40 tools, 3 prompts, 2 resource templates (the late
 Work item tools, `resolve_suggestion`, `create_raid_entry`, `delete_work_item`, `decide_approval`, `list_raid`, `get_earned_value`, `get_portfolio`, `get_forecast`, `list_automations`, `list_templates`, `apply_template`, `list_approvals` and `request_change` read or change the plan without running a model. Dates are wall-clock times in the plan time zone (`YYYY-MM-DDTHH:mm`), which every reply names. Contributors can create items when the project allows it, assign only themselves and update the items assigned to them or created by them; schedule changes may need a project manager. A commit message, branch name or pull request title that mentions an item key (`FR-12`) is linked to that item as evidence. Items mirrored from Jira, Linear or GitHub Issues also answer to the key the tracker gave them (`PAY-123`, `acme/web#42`).
 
 ### Prompts and resources
+
+`handoff_for_branch` and `onboard_me` generate a document, so they are listed only when the connection can run AI. The resource templates are always there.
 
 - `handoff_for_branch` (argument `branch`): finds the git sources that carry the branch and generates a handoff limited to it.
 - `onboard_me` (arguments `role`, optional `focus`): reads the existing insights first and generates an onboarding brief only when none fits.
@@ -100,10 +102,21 @@ When calling `generate_handoff`, insight tools or `generate_release_notes`, per-
 An API key belongs to one project. Create one for each project you want to connect at https://www.flowrelay.it/settings#api-keys (Settings > API keys):
 
 1. Pick the project. The server uses it automatically, so there is no project id to configure and no `set_active_project` call to make.
-2. Pick the permissions: full access, read and write without AI, or read only. Tools that run a model (`generate_*`, `ask_project`, `plan_whatif`) need full access.
+2. Pick the permissions: full access, read and write without AI, or read only. The server lists only what they allow (see the table below).
 3. Pick when the key expires, then copy it. Flow Relay shows it once.
 
-To work on two projects from one client, add the server twice under two names, each with its own key, or connect to `https://www.flowrelay.it/mcp` with OAuth, which reaches every project you can open. `list_untracked_resources` and `get_portfolio` read account-level data, so they work only with OAuth.
+To work on two projects from one client, add the server twice under two names, each with its own key, or connect to `https://www.flowrelay.it/mcp` with OAuth, which reaches every project you can open. `list_untracked_resources` and `get_portfolio` read account-level data, so only an OAuth connection lists them.
+
+At start-up the server asks Flow Relay what the key can do and leaves out everything else:
+
+| Access | Tools | Prompts | Left out |
+| --- | --- | --- | --- |
+| OAuth with every permission (hosted server) | 40 | 3 | Nothing |
+| API key, full access | 38 | 3 | `list_untracked_resources` and `get_portfolio` |
+| API key, read and write without AI | 30 | 1 | Also the tools that run a model (`generate_*`, `ask_project`, `plan_whatif`) and the prompts that call them (`handoff_for_branch`, `onboard_me`) |
+| API key, read only | 20 | 1 | Also every tool that changes something |
+
+If Flow Relay does not answer within 5 seconds, the server starts with the 38 tools of a full-access key and writes the reason to its log. Flow Relay still refuses what the key cannot do. The list is read once: restart the server after you change the key.
 
 Keys created before keys were scoped to a project no longer work. Every tool then answers: `This API key is no longer supported. API keys are now scoped to one project. Create a new key in Settings > API keys: https://www.flowrelay.it/settings#api-keys`. Create a new key and replace the old one in `FLOWRELAY_API_KEY`.
 
@@ -195,9 +208,11 @@ npm pack
 - The key is not valid, was revoked or has expired
   - Create a new one at the same address and update `FLOWRELAY_API_KEY`.
 - `This API key is scoped to one project and ...`
-  - The call names another project or reads account-level data. Use a key created for that project or the hosted server with OAuth.
-- A missing permission
-  - The key was created as read only or without AI. Create one with the permission the message names.
+  - The call names another project. Use a key created for that project or the hosted server with OAuth.
+- A tool is not in the list, or a message names a missing permission
+  - The key was created as read only or without AI. Create one with more access and restart the server. `list_untracked_resources` and `get_portfolio` need the hosted server with OAuth.
+- `Could not check what this API key can do: ...` in the server log
+  - The server could not read the access of the key at start-up and listed the 38 tools of a full-access key. The rest of the line says why.
 - Too many requests
   - Wait a minute and retry.
 - `Could not reach Flow Relay at ...` or `did not answer within 30 seconds`
